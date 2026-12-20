@@ -5,6 +5,7 @@
 //                 [--skip-motion less|normal|more | --motion-threshold N] [--mark-skipped] VIDEO...
 //   frame-booster --info VIDEO...
 //   frame-booster --analyze VIDEO...      動作分析報告（調整「動作太大時不補幀」的門檻用，見 docs/MOTION_TUNING.md）
+//   frame-booster --version               顯示 AV1 支援狀態（有沒有內建 dav1d、這台 Mac 有沒有 AV1 硬體解碼）
 
 import Foundation
 
@@ -22,6 +23,7 @@ let usage = """
   --out-dir D 轉好的影片放到資料夾 D（預設放在原影片旁邊）
   -o PATH     輸出檔名（只能用在單一影片）；預設在原檔旁邊產生「原檔名_120fps.mov」
   --info      只顯示影片資訊（解析度、幀率、畫面數）
+  --version   顯示 AV1 支援狀態
 
 動作太大時不補幀（減少快速動作周圍的波紋；詳細說明見 docs/MOTION_TUNING.md）：
   --skip-motion L       打開，L 是 less（少跳過）、normal（適中）、more（多跳過），和 App 進階設定的三段一樣
@@ -42,6 +44,15 @@ while i < args.count {
     switch a {
     case "-h", "--help":
         print(usage); exit(0)
+    case "--version":
+        print("FrameBooster 命令列版")
+        if let v = AV1Support.builtInVersion {
+            print("AV1：內建 dav1d \(v)（這台 Mac 沒有 AV1 硬體時使用）")
+        } else {
+            print("AV1：沒有內建解碼器（安裝時 dav1d 編譯失敗；原因見 build/install_log.txt）")
+        }
+        print("這台 Mac 的 AV1 硬體解碼：\(AV1Support.hasHardwareDecoder ? "有（M3 以後的晶片）" : "沒有")")
+        exit(0)
     case "--fast":
         options.highQuality = false
     case "--info":

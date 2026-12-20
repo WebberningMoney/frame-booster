@@ -12,6 +12,7 @@
 //      剛好落在原始畫面上的格子直接用原圖，中間的格子交給 AI 補出來。
 //   3. AVAssetWriter 把所有畫面壓成 HEVC（H.265）存成 .mov；聲音原封不動複製過去。
 //   原始影片只會被讀取，絕不會被修改或刪除。
+//   也能讀 AV1 格式的影片：M1／M2 沒有 AV1 硬體解碼，改用內建的 dav1d 解碼（AV1.swift）。
 //   也能讀 VP9 格式的影片（網站下載的 .mp4 常見）：程式會先打開 macOS 內建、預設沒啟用的 VP9 解碼器。
 //   輸出檔會標上「用原本的幀率正常播放」，避免 iPhone「照片」把 120 FPS 影片當成慢動作。
 //
@@ -236,6 +237,10 @@ final class FrameRateConverter: @unchecked Sendable {
             }
             if let b = ext[kCMFormatDescriptionExtension_BitsPerComponent as String] as? Int { bits = b }
         }
+        // AV1 影片：位元深度寫在 av1C 設定裡（10-bit 的 AV1 要維持 10-bit）
+        if let fd = formatDescs.first, AV1Support.isAV1(fd), AV1Support.av1Config(fd)?.highBitDepth == true {
+            bits = max(bits, 10)
+        }
         let hlg = kCVImageBufferTransferFunction_ITU_R_2100_HLG as String
         let pq = kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String
         let isHDR = transfer == hlg || transfer == pq
@@ -293,14 +298,10 @@ final class FrameRateConverter: @unchecked Sendable {
         }
 
         // ---- 讀取器：把原始影片解碼成一張張畫面 ----
+        // 一般影片由 Apple 解碼；AV1 影片在沒有 AV1 硬體的 Mac 上改用內建的 dav1d（見 AV1.swift）
         let reader = try AVAssetReader(asset: asset)
-        let videoOut = AVAssetReaderTrackOutput(track: vTrack, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
-        ])
-        videoOut.alwaysCopiesSampleData = false
-        guard reader.canAdd(videoOut) else { throw ConvertError("無法解碼這支影片。") }
-        reader.add(videoOut)
+        let videoSource = try AV1Support.makeSource(reader: reader, track: vTrack,
+                                                    formatDescription: formatDescs.first, pixelFormat: pixelFormat)
 
         // ---- 寫入器：HEVC 壓縮。位元率（＝檔案大小）依兩件事決定：
         //      1. 畫面變成幾倍：倍數 ÷ 2，最少 1.5 倍（30→60 約 1.5 倍、→120 約 2 倍、→144 約 2.4 倍、→240 約 4 倍）。
@@ -390,6 +391,9 @@ final class FrameRateConverter: @unchecked Sendable {
 
         guard reader.startReading() else {
             let reason = reader.error?.localizedDescription ?? "未知錯誤"
+            if AV1Support.usesBuiltInDecoder(formatDescs.first) {
+                throw ConvertError("讀不出這支 AV1 影片的資料（\(reason)）。如果是 .mp4／.mov 以外的檔案，macOS 本身就不支援。")
+            }
             if let fd = formatDescs.first, let name = Self.webCodecName(fd) {
                 throw ConvertError("這支影片的畫面是 \(name) 格式（常見於從網站下載的影片），這台 Mac 沒辦法讀取。"
                                    + "可以先用免費的 HandBrake 把它轉成 H.264 或 H.265 的 MP4，再拖進來。（\(reason)）")
@@ -405,7 +409,7 @@ final class FrameRateConverter: @unchecked Sendable {
             targetFPS: fps, maxGap: options.maxInterpolationGap,
             fallbackFrameDuration: nominalFPS > 0 ? 1.0 / Double(nominalFPS) : 1.0 / 30.0,
             processor: processor, srcPool: srcPool, dstPool: dstPool,
-            transferSession: transferSession, readerOutput: videoOut,
+            transferSession: transferSession, source: videoSource,
             motion: motion, motionThreshold: options.motionThreshold ?? .infinity, markSkipped: marking)
 
         // 先讀第一張畫面，用它的時間當作輸出檔的起點，之後聲音才能開始寫入。
@@ -652,7 +656,7 @@ final class FrameGenerator: @unchecked Sendable {
     private let srcPool: CVPixelBufferPool
     private let dstPool: CVPixelBufferPool
     private let transferSession: VTPixelTransferSession
-    private let readerOutput: AVAssetReaderTrackOutput
+    private let source: DecodedFrameSource
     private let motion: MotionAnalyzer?
     private let motionThreshold: Double
     private let markSkipped: Bool
@@ -673,13 +677,13 @@ final class FrameGenerator: @unchecked Sendable {
 
     init(targetFPS: Int32, maxGap: Double, fallbackFrameDuration: Double,
          processor: VTFrameProcessor, srcPool: CVPixelBufferPool, dstPool: CVPixelBufferPool,
-         transferSession: VTPixelTransferSession, readerOutput: AVAssetReaderTrackOutput,
+         transferSession: VTPixelTransferSession, source: DecodedFrameSource,
          motion: MotionAnalyzer? = nil, motionThreshold: Double = .infinity, markSkipped: Bool = false) {
         self.motion = motion; self.motionThreshold = motionThreshold; self.markSkipped = markSkipped
         self.fps = targetFPS; self.maxGap = maxGap; self.fallbackDuration = fallbackFrameDuration
         self.lastGap = fallbackFrameDuration
         self.processor = processor; self.srcPool = srcPool; self.dstPool = dstPool
-        self.transferSession = transferSession; self.readerOutput = readerOutput
+        self.transferSession = transferSession; self.source = source
     }
 
     private func slotTime(_ k: Int64) -> CMTime {
@@ -707,7 +711,7 @@ final class FrameGenerator: @unchecked Sendable {
     }
 
     private func pump() throws {
-        guard let sb = readerOutput.copyNextSampleBuffer() else {
+        guard let next = try source.nextFrame() else {
             // 影片讀完了：最後一張原始畫面後面沒有下一張可以補，就讓它停留原本的長度。
             if let p = prev {
                 let end = p.pts.seconds + lastGap
@@ -722,9 +726,7 @@ final class FrameGenerator: @unchecked Sendable {
             finished = true
             return
         }
-        guard let image = CMSampleBufferGetImageBuffer(sb) else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
-        guard pts.isValid else { return }
+        let (image, pts) = next
         let buf = try copyToProcessorBuffer(image)
 
         guard let a = prev else {

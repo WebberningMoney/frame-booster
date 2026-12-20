@@ -1,0 +1,5 @@
+// 讓 Swift 可以 `import CAV1`，使用 fb_av1.h 裡的函式（只有內建 dav1d 編譯成功時才會用到）
+module CAV1 {
+    header "fb_av1.h"
+    export *
+}

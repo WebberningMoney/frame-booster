@@ -9,6 +9,7 @@
 #   4. 有「用原本的幀率正常播放」標記（iPhone「照片」才不會當成慢動作）
 # 另外試轉一支 VP9 格式的影片（test/sample_vp9.mp4，網站下載的影片常見這種格式），
 # 只顯示「讀得了／讀不了」，不影響安裝（有些 Mac 可能本來就不支援）。
+# 也試轉一支 AV1 格式的影片（test/sample_av1.mp4）：M1／M2 會用內建的 dav1d 解碼，只報告結果、不影響安裝。
 # 再試一次進階設定「動作太大時不補幀」（120 FPS、適中）、標記版影片、動作分析報告，
 # 一樣只報告結果、不影響安裝（這是選用功能，預設關閉）；轉檔時間會列進速度參考，方便比較會慢多少。
 # 最後印出每一種花了幾秒（第一次轉檔包含 AI 引擎載入的時間，所以先轉 60 當暖身）。
@@ -92,6 +93,21 @@ if "$BIN" "test/sample_vp9.mp4" --fps 60 -o "$VP9OUT" >/dev/null 2>&1 && vp9info
     echo "✔ VP9：可以讀取並轉檔（結果：$(field frames "$vp9info") 張畫面）"
 else
     echo "⚠️ VP9：這台 Mac 讀不了 VP9 影片（不影響安裝；這種影片需要先用 HandBrake 轉成 H.264／H.265）"
+fi
+
+# AV1 影片：只報告結果，不影響安裝
+echo ""
+echo "── 測試：AV1 格式的影片（網站下載的 .mp4 常見）──"
+"$BIN" --version 2>/dev/null | grep -E "^(AV1|這台)" | sed 's/^/  /' || true
+AOUT="build/selftest_av1_60fps.mov"
+rm -f "$AOUT"
+astart=$(now)
+if alog=$("$BIN" "test/sample_av1.mp4" --fps 60 -o "$AOUT" 2>&1) && ainfo=$("$BIN" --info "$AOUT"); then
+    atook=$(awk -v a="$astart" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }')
+    echo "✔ AV1：可以讀取並轉檔（結果：$(field frames "$ainfo") 張畫面，預期約 120；花了 ${atook} 秒）"
+else
+    echo "⚠️ AV1：這次無法讀取 AV1 影片（不影響安裝）："
+    tail -3 <<<"$alog" | sed 's/^/  /'
 fi
 
 # 「動作太大時不補幀」：只報告結果，不影響安裝

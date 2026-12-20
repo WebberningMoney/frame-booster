@@ -71,5 +71,10 @@ commit 時如果改了程式卻沒有動到任何文件，`pre-commit` 會擋下
 - **輸出檔要保留「用原本的幀率正常播放」標記**（`fullFrameRatePlaybackItem()`）：拿掉的話，iPhone「照片」會把 120 FPS 影片當成慢動作。自我測試會檢查。
 - **「動作太大時不補幀」的門檻有兩處要同步**：`Sources/Motion.swift` 的 `MotionSkipLevel.threshold`，和 `docs/MOTION_TUNING.md` 第 3 節的對照表、第 7 節的修改紀錄（寫上日期和依據）。
 - **調整門檻時，擁有者提供的分析數字、時間點、截圖、影片內容都不要寫進專案、GitHub、commit 訊息或任何紀錄**；專案裡只記「門檻改成多少、依據是幾支影片的實測」這類不含內容的結論。擁有者明確說過截圖「請勿放入專案任一地方」。
+- **內建的 AV1 解碼器 dav1d（`third_party/dav1d`）是別人的程式，不要修改裡面的程式碼**。要改行為就改我們自己的 `Sources/CAV1/fb_av1.c`、`Sources/AV1.swift`、`scripts/build_dav1d.sh`。
+  更新 dav1d 版本時照 `third_party/dav1d/FRAMEBOOSTER.md` 的步驟做，並同步三處版本號：`scripts/build_dav1d.sh` 的 `VERSION`、`FRAMEBOOSTER.md`、`THIRD_PARTY_NOTICES.md`。
+  BSD 授權規定散布時要附上授權聲明：`THIRD_PARTY_NOTICES.md` 和 README 的致謝都不能拿掉。
+- **AV1 相關的任何失敗都不能讓安裝失敗**：`build.sh` 在 dav1d 或 AV1 程式編譯失敗時，要自動改編不含 AV1 的版本（不定義 `FRAMEBOOSTER_AV1`）；自我測試的 AV1 那一項只報告、不擋安裝。
+- `fb_av1.c` 可以在雲端沙盒（Linux）用 C 編譯器測試：用 `scripts/build_dav1d.sh` 編出一般 C 版本，再拿 FFmpeg 產生的 AV1 測試檔比對解碼結果。改了轉接頭請先這樣測過。
 - 這個工具**完全不連網**。若要新增任何對外連線，先問擁有者，並寫進 README 的「隱私」一節。
 - 不可復原的動作（例如解除安裝）在腳本裡都要有確認步驟。

@@ -2,12 +2,13 @@
 
 > 把 30 FPS 的影片「補幀」成 60／120／144／240 FPS 的 Mac 小工具，讓影片在高更新率的螢幕（iPhone 17、MacBook Pro、電競螢幕…）上看起來更順。
 > 把影片拖進視窗、按「開始轉檔」就好；用的是 Apple 內建在 macOS 裡的 AI，完全離線、不上傳。
+> 網站下載的 **AV1** 影片也能直接轉：沒有 AV1 硬體的 M1／M2 Mac 會用內建的開源解碼器 [dav1d](https://code.videolan.org/videolan/dav1d)。
 > *A macOS app that makes videos silky-smooth (60/120/144/240 FPS) with Apple's built-in AI frame interpolation.*
 
-![platform](https://img.shields.io/badge/platform-macOS%2015.4%2B-blue) ![chip](https://img.shields.io/badge/chip-Apple%20silicon-black) ![swift](https://img.shields.io/badge/swift-5-orange) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+![platform](https://img.shields.io/badge/platform-macOS%2015.4%2B-blue) ![chip](https://img.shields.io/badge/chip-Apple%20silicon-black) ![swift](https://img.shields.io/badge/swift-5-orange) ![license](https://img.shields.io/badge/license-MIT-lightgrey) ![AV1](https://img.shields.io/badge/AV1-built--in%20dav1d-brightgreen)
 
 > ⚠️ **目前是 0.2 版（試用中）**：已在作者的 Mac（M2 Pro、macOS 27）上編譯、通過自我測試，並實際轉過手機影片、傳到 iPhone 17 Pro 播放，還在累積更多使用經驗。各版改了什麼見 [CHANGELOG](CHANGELOG.md)。
-> 安裝時會自動用測試影片轉換四次（60、120、144 FPS，以及 120 FPS 快速），結果不對就不會安裝；另外會試轉一支 VP9 影片、試用「動作太大時不補幀」，只報告結果。遇到問題歡迎回報。
+> 安裝時會自動用測試影片轉換四次（60、120、144 FPS，以及 120 FPS 快速），結果不對就不會安裝；另外會試轉 VP9、AV1 影片、試用「動作太大時不補幀」，只報告結果。遇到問題歡迎回報。
 > 下面的畫面圖都是**示意圖**（右上角有橘色標籤），等實機測試完成後會換成真的截圖。
 
 <p align="center"><img src="docs/images/main.png" width="560" alt="FrameBooster 主畫面（示意圖）"></p>
@@ -55,7 +56,7 @@
 |---|---|
 | 手機拍的 30 FPS 影片，想在 iPhone 17、iPad Pro 上看得更順 | ✅ |
 | 想在電競螢幕、電競手機（144Hz、240Hz）上播 | ✅ |
-| 網路上下載的 .mp4 影片 | ✅ 大多可以（包含 VP9 格式；AV1 格式和 .webm、.mkv 要先轉換，見[常見問題](#11-常見問題)） |
+| 網路上下載的 .mp4 影片 | ✅ 大多可以，包含 **VP9** 和 **AV1** 格式（.webm、.mkv 要先轉換，見[常見問題](#11-常見問題)） |
 | 想做慢動作 | ⚠️ 目前只做「速度不變、變順」，還沒有慢動作功能 |
 | 使用 Intel Mac、Windows | ❌ 需要 Apple 晶片（M1 以後）的 Mac |
 
@@ -90,7 +91,8 @@ git clone https://github.com/WebberningMoney/frame-booster.git
 1. 檢查你的 Mac 能不能用。
 2. 把程式「編譯」出來（把原始碼變成可以執行的程式）。
    - 第一次可能會跳出「**命令列開發者工具**」的安裝視窗，這是 Apple 官方提供的免費工具，按「安裝」，裝好（約 5～10 分鐘）後**再雙擊一次 `安裝.command`**。
-3. 用附帶的 4 秒測試影片實際轉成 60、120、144 FPS（以及用「快速」補幀方式轉 120），確認畫面數、幀率、聲音都正確，最後印出各花了幾秒。**沒通過就不會安裝**。
+   - 同時會編譯內建的 AV1 解碼器 **dav1d**（讀網站下載的 AV1 影片用）。第一次會多花一點時間，之後更新時會沿用，不會重編。萬一 dav1d 編譯失敗，安裝照常完成，只是不支援 AV1 影片；安裝紀錄會寫「AV1 支援：……」。
+3. 用附帶的 4 秒測試影片實際轉成 60、120、144 FPS（以及用「快速」補幀方式轉 120），確認畫面數、幀率、聲音都正確，最後印出各花了幾秒。**沒通過就不會安裝**。另外也會試轉 VP9、AV1 格式的測試影片，只報告讀不讀得了，不影響安裝。
 4. 把 **FrameBooster** 放進「應用程式」資料夾並打開它。
 
 裝好之後，「應用程式」和 Launchpad 裡會多一個 FrameBooster 圖示，也可以把它拖到 Dock。
@@ -317,7 +319,8 @@ FrameBooster 轉出來的影片會加上一個 Apple 定義的標記「用原本
 | **電競螢幕**／**電競手機** | 為了打遊戲設計、更新率特別高（144Hz 以上）的螢幕和手機 |
 | **編碼格式**（codec） | 影片畫面是用哪種方法壓縮的。同樣是 `.mp4`，裡面可能是 H.264、H.265、VP9 或 AV1；Mac 讀不讀得了，看的是這個，不是副檔名 |
 | **HEVC**（H.265） | 一種影片壓縮方式，同樣畫質下檔案比舊的 H.264 小。Apple 裝置都支援 |
-| **VP9**／**AV1** | Google 等公司推出的影片壓縮方式，網站下載的影片常見。FrameBooster 可以讀 VP9；AV1 在比較舊的 Mac 上可能讀不了 |
+| **VP9**／**AV1** | Google 等公司推出的影片壓縮方式，網站下載的影片常見。FrameBooster 兩種都能讀：VP9 用 macOS 內建的解碼器，AV1 在沒有 AV1 硬體的 Mac（M1、M2）上用內建的 dav1d |
+| **dav1d** | VideoLAN（做 VLC 播放器的團隊）開發的開源 AV1 解碼程式，Safari、Firefox、VLC 都在用。FrameBooster 把它放在 `third_party/dav1d`，安裝時編譯 |
 | **位元率** | 每秒用多少資料量記錄畫面。越高越清楚，檔案也越大 |
 | **HDR** | 亮的地方更亮、暗的地方細節更多的影片。iPhone 預設錄的就是 HDR（HLG 格式） |
 | **10-bit** | 每個顏色能分得更細（約 10 億種顏色，一般影片約 1600 萬種），HDR 需要它 |
@@ -357,6 +360,7 @@ git pull
 
 - 影片只在你的 Mac 上處理，不會上傳到任何地方。
 - 補幀用的是 macOS 內建的 AI，不需要下載模型，也不需要帳號。
+- AV1 解碼器 dav1d 的原始碼已經放在專案裡，安裝時在你的 Mac 上編譯，不需要另外下載。
 - 不收集任何使用資料。
 - 電腦裡只存一個偏好設定：你選的「輸出位置」資料夾路徑（存在 macOS 的 App 偏好設定裡，解除安裝時會一起刪除）。
 
@@ -372,7 +376,10 @@ A：macOS 只能直接讀 `.mov`、`.mp4`、`.m4v` 等格式。網路上下載�
 **Q：一樣是 .mp4，為什麼有的可以、有的出現「這支影片的畫面是 … 格式，這台 Mac 沒辦法讀取」？**
 A：`.mp4` 只是「外包裝」，裡面的畫面可以用不同的格式（編碼）存。手機拍的通常是 H.264 或 H.265（HEVC），Mac 都讀得了；從網站下載的影片有時候是 Google 的 **VP9** 或新一代的 **AV1**。
 - **VP9**：FrameBooster 會打開 macOS 內建、但預設沒有啟用的 VP9 解碼器，作者的 Mac（M2 Pro、macOS 27）已確認讀得了，網站下載的 VP9 影片也轉成功。其他 Apple 晶片的 Mac 可能也可以：安裝時的自我測試會試轉一支 VP9 測試影片，結果寫在安裝紀錄裡（讀不了也不影響安裝）。
-- **AV1**、**VP8**：比較舊的 Apple 晶片（例如 M1、M2）可能讀不了。
+- **AV1**：M3 以後的 Mac 有 AV1 硬體解碼，直接用 Apple 的；M1、M2 沒有，macOS 也沒有提供軟體解碼，所以 FrameBooster 內建了開源的 AV1 解碼程式 **dav1d**，會自動改用它。安裝時的自我測試會試轉一支 AV1 測試影片；安裝紀錄裡的「AV1 支援：內建 dav1d（加速版）」表示這台 Mac 可以用。
+  - dav1d 是用 CPU 解碼，解析度很高的影片（例如 8K）可能會比較慢。
+  - 安裝時 dav1d 如果編譯失敗，App 照常安裝，只是遇到 AV1 影片時會顯示說明。可以重新安裝一次，或把安裝紀錄提供給開發者。
+- **VP8**：比較舊的格式，Mac 可能讀不了。
 - 讀不了的影片，可以先用免費的 HandBrake 轉成 H.264 或 H.265 的 MP4 再拖進來。
 - 想知道影片是哪種格式：在 Finder 對影片按右鍵 →「取得資訊」，看「更多資訊」裡的「編解碼器」（`vp09`＝VP9、`av01`＝AV1、`avc1`＝H.264、`hvc1`／`hev1`＝H.265）。
 
@@ -439,6 +446,7 @@ build/frame-booster --out-dir ~/Movies/120fps *.mov   # 轉好的影片放到指
 build/frame-booster --fps 60 影片.mp4        # 轉成 60 FPS（也可以 144、240，或 1～240 的任何數字）
 build/frame-booster 影片.mp4 -o 輸出.mov     # 指定輸出檔名
 build/frame-booster --info 影片.mov          # 只看影片資訊（解析度、幀率、畫面數）
+build/frame-booster --version                # AV1 支援狀態（有沒有內建 dav1d、這台 Mac 有沒有 AV1 硬體）
 
 # 動作太大時不補幀（和 App 進階設定一樣；詳細說明見 docs/MOTION_TUNING.md）
 build/frame-booster --skip-motion normal 影片.mp4        # 打開，less／normal／more＝少跳過／適中／多跳過
@@ -449,7 +457,7 @@ build/frame-booster --fps 60 --motion-threshold 5 --mark-skipped 影片.mp4   # 
 **自己編譯與測試**（改了程式之後）：
 ```bash
 bash scripts/build.sh      # 編譯到 build/
-bash scripts/selftest.sh   # 用測試影片轉成 60、120、144 FPS（以及 120 快速）並檢查結果、印出各花幾秒；再試轉 VP9 影片、試用「動作太大時不補幀」
+bash scripts/selftest.sh   # 用測試影片轉成 60、120、144 FPS（以及 120 快速）並檢查結果、印出各花幾秒；再試轉 VP9、AV1 影片、試用「動作太大時不補幀」
 ```
 
 程式怎麼運作見 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
@@ -465,6 +473,8 @@ frame-booster/
 ├── Sources/
 │   ├── Converter.swift   ← 核心：讀影片、請 AI 補幀、寫出新影片（開頭有白話說明）
 │   ├── Motion.swift      ← 「動作太大時不補幀」：量動作分數、分析報告、標記版的紅色小方塊
+│   ├── AV1.swift         ← 讀出一張張畫面：一般影片用 Apple 解碼，AV1 在 M1／M2 上用內建的 dav1d
+│   ├── CAV1/             ← 和 dav1d 之間的 C 語言轉接頭（fb_av1.c）
 │   ├── App/App.swift     ← 視窗版：拖放、排隊、進度條
 │   ├── App/FPSPresets.swift ← 目標幀率選項（60／120／144／240）與各自適合的裝置清單
 │   └── CLI/main.swift    ← 命令列版
@@ -472,11 +482,15 @@ frame-booster/
 ├── assets/AppIcon.iconset ← App 圖示
 ├── scripts/
 │   ├── build.sh          ← 編譯（安裝檔會呼叫它）
+│   ├── build_dav1d.sh    ← 編譯內建的 AV1 解碼器 dav1d（build.sh 會呼叫它）
 │   ├── selftest.sh       ← 自我測試（安裝檔會呼叫它）
 │   ├── git-hooks/        ← 開發用：commit／push 前的自動檢查
 │   └── docs/             ← 開發用：產生示意圖（make_mockups.py）和 App 圖示（make_icon.py）
 ├── test/sample_30fps.mp4 ← 自我測試用的 4 秒測試影片（電腦產生的測試畫面＋嗶聲）
 ├── test/sample_vp9.mp4   ← 自我測試用的 2 秒 VP9 格式測試影片（確認讀不讀得了 VP9）
+├── test/sample_av1.mp4   ← 自我測試用的 2 秒 AV1 格式測試影片（確認讀不讀得了 AV1）
+├── third_party/dav1d/    ← 開源的 AV1 解碼器 dav1d 1.5.5 的原始碼（BSD 授權，不是 FrameBooster 寫的）
+├── THIRD_PARTY_NOTICES.md ← 第三方元件的授權聲明
 ├── docs/
 │   ├── ARCHITECTURE.md   ← 給想學程式的人：架構圖、流程圖、補幀怎麼算、用到哪些技術
 │   ├── MOTION_TUNING.md  ← 「動作太大時不補幀」使用與調整指南（怎麼和 App 設定搭配）
@@ -497,5 +511,6 @@ frame-booster/
 
 - 授權：[MIT License](LICENSE)。可以自由使用、修改、散布，請保留版權聲明。
 - 補幀技術：Apple macOS 內建的 VideoToolbox「影格率轉換」（VTFrameProcessor）。
+- AV1 解碼：[dav1d](https://code.videolan.org/videolan/dav1d)（© VideoLAN and dav1d authors，BSD 2-Clause 授權），授權全文見 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 - FrameBooster 程式與文件：Webber Huang × Claude（2026）。
 - 相關工具與延伸閱讀：[`docs/RESOURCES.md`](docs/RESOURCES.md)。

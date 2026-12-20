@@ -1,0 +1,13 @@
+cdef_apply_tmpl.c
+cdef_tmpl.c
+fg_apply_tmpl.c
+filmgrain_tmpl.c
+ipred_prepare_tmpl.c
+ipred_tmpl.c
+itx_tmpl.c
+lf_apply_tmpl.c
+loopfilter_tmpl.c
+looprestoration_tmpl.c
+lr_apply_tmpl.c
+mc_tmpl.c
+recon_tmpl.c

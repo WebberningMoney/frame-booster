@@ -31,7 +31,9 @@ flowchart LR
     CLI --> C
     subgraph C["FrameRateConverter（Converter.swift）"]
         direction LR
-        R["AVAssetReader<br/>解碼成一張張畫面"] --> G["FrameGenerator<br/>排時間格線"]
+        R["AVAssetReader<br/>讀出影片資料"] --> S{"影片來源<br/>AV1.swift"}
+        S -- "一般影片／有 AV1 硬體" --> AD["Apple 解碼器"] --> G["FrameGenerator<br/>排時間格線"]
+        S -- "AV1 且沒有 AV1 硬體<br/>（M1／M2）" --> DV["dav1d<br/>內建的開源 AV1 解碼器"] --> G
         G -- "落在格子上" --> W
         G -- "在兩格之間" --> AI["VTFrameProcessor<br/>Apple AI 補幀"]
         G -. "選用：先量動作分數<br/>太大就不補" .-> M["MotionAnalyzer<br/>Apple 動作追蹤（光流）"]
@@ -42,7 +44,7 @@ flowchart LR
     W --> OUT[("原檔名_120fps.mov")]
 ```
 
-全部用 macOS 內建的框架，**沒有任何第三方套件，也不連網**。
+除了 AV1 解碼器 **dav1d**（開源、BSD 授權，原始碼放在 `third_party/dav1d`，安裝時編譯）以外，全部用 macOS 內建的框架；**不連網**。
 
 ---
 
@@ -55,11 +57,13 @@ flowchart LR
 | **AppKit** | macOS 傳統的介面框架 | 開檔視窗（`NSOpenPanel`）、在 Finder 中顯示（`NSWorkspace`）、Dock 拖放（`NSApplicationDelegate`） | `App.swift` |
 | **AVFoundation** | Apple 的影音框架 | 讀影片（`AVAssetReader`）、寫影片（`AVAssetWriter`）、讀資訊（`AVURLAsset`） | `Converter.swift` |
 | **VideoToolbox** | 底層的影片硬體加速框架 | **AI 補幀**（`VTFrameProcessor`）、**動作追蹤**（光流，`VTOpticalFlowConfiguration`，「動作太大時不補幀」用）、畫面格式複製與縮小（`VTPixelTransferSession`）、HEVC 硬體編碼、打開內建的 VP9 解碼器（`VTRegisterSupplementalVideoDecoderIfAvailable`） | `Converter.swift`、`Motion.swift` |
-| **CoreVideo**／**CoreMedia** | 畫面記憶體與時間的基本型別 | 畫面記憶體池（`CVPixelBufferPool`、IOSurface）、精確時間（`CMTime`） | `Converter.swift` |
+| **CoreVideo**／**CoreMedia** | 畫面記憶體與時間的基本型別 | 畫面記憶體池（`CVPixelBufferPool`、IOSurface）、精確時間（`CMTime`）、讀取原始影片資料（`CMBlockBuffer`） | `Converter.swift`、`AV1.swift` |
+| **dav1d**（C 語言） | VideoLAN 開發的開源 AV1 解碼器 | 在沒有 AV1 硬體的 Mac（M1、M2）上解碼 AV1 影片；Apple 晶片用它內建的 NEON 加速組合語言 | `third_party/dav1d`、`scripts/build_dav1d.sh` |
+| **C 語言轉接頭**＋**Clang module map** | 讓 Swift 呼叫 C 程式的方法 | `fb_av1.c` 把 dav1d 包成幾個簡單函式，也負責把畫面轉成 NV12／P010；`module.modulemap` 讓 Swift 可以 `import CAV1` | `Sources/CAV1/` |
 | **UserDefaults** | macOS 的 App 偏好設定 | 記住使用者選的輸出資料夾 | `App.swift` |
 | **Swift Concurrency** | `async`／`await` 非同步寫法 | 讀影片資訊、整個轉檔流程、等寫入完成 | `run()`、`App.swift` |
 | **GCD**（Grand Central Dispatch） | 傳統的多工作線工具 | 影像／聲音各自一條工作線、等待 AI 算完（`DispatchSemaphore`）、等全部寫完（`DispatchGroup`） | `run()`、`FrameGenerator` |
-| **swiftc**＋**Bash** | 命令列編譯器與腳本 | 不用 Xcode 專案就能編譯、自我測試、安裝 | `scripts/`、`安裝.command` |
+| **swiftc**＋**clang**＋**Bash** | 命令列編譯器與腳本 | 不用 Xcode 專案就能編譯（包含不用 meson／ninja 就編譯 dav1d）、自我測試、安裝 | `scripts/`、`安裝.command` |
 | **codesign**、**iconutil** | macOS 內建工具 | 本機簽章、產生 App 圖示 | `scripts/build.sh` |
 | **git hooks** | commit／push 前自動執行的檢查 | 確認作者、沒有簽章、改程式有改文件 | `scripts/git-hooks/` |
 | **Python**＋**Playwright**／**Pillow** | 開發用的小工具 | 產生示意圖、App 圖示（使用者不需要） | `scripts/docs/` |
@@ -159,6 +163,27 @@ classDiagram
     class SkipMarker {
         draw：四個角落畫紅色小方塊
     }
+    class DecodedFrameSource {
+        <<protocol>>
+        nextFrame：下一張解好的畫面＋時間
+    }
+    class SystemFrameSource {
+        Apple 解碼（AVAssetReader 直接給畫面）
+    }
+    class Dav1dFrameSource {
+        讀出 AV1 原始資料 → dav1d 解碼
+        轉成 NV12／P010、標上色彩
+    }
+    class AV1Support {
+        usesBuiltInDecoder：AV1 且沒有 AV1 硬體？
+        makeSource：選 Apple 或 dav1d
+        isBuiltIn：這次安裝有沒有內建 dav1d
+    }
+    class fb_av1_c {
+        C 語言轉接頭
+        open／push／next／close
+        copy_to_biplanar
+    }
     class OutputQuality {
         high / standard / compact
         bitrateMultiplier：1.5／1／0.6
@@ -193,10 +218,17 @@ classDiagram
     ConvertOptions ..> MotionSkipLevel
     CLI_main ..> MotionReport : --analyze
     MotionReport --> MotionAnalyzer
+    FrameGenerator --> DecodedFrameSource : 讀畫面
+    MotionReport --> DecodedFrameSource
+    DecodedFrameSource <|.. SystemFrameSource
+    DecodedFrameSource <|.. Dav1dFrameSource
+    AV1Support ..> DecodedFrameSource : 建立
+    Dav1dFrameSource --> fb_av1_c
 ```
 
 - **畫面層**（`App.swift`、`FPSPresets.swift`、`CLI/main.swift`）只負責「收集設定、排隊、顯示進度」。
-- **核心層**（`Converter.swift`、`Motion.swift`）不知道畫面長怎樣，所以視窗版和命令列版共用同一份轉檔程式。
+- **核心層**（`Converter.swift`、`Motion.swift`、`AV1.swift`）不知道畫面長怎樣，所以視窗版和命令列版共用同一份轉檔程式。
+- **讀畫面**統一透過 `DecodedFrameSource`：補幀和動作分析不需要知道畫面是 Apple 解的還是 dav1d 解的。
 
 ---
 
@@ -363,7 +395,13 @@ flowchart LR
 
 - 由 AVFoundation 讀取：`.mov`、`.mp4`、`.m4v` 裡的 H.264、HEVC 等 Apple 支援的格式。
 - **VP9**（網站下載的 .mp4 常見）：macOS 有內建 VP9 解碼器，但預設沒有啟用，要先呼叫 `VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)`（Safari、Firefox、FFmpeg 也是這樣做）。程式在讀影片前都會先呼叫一次。打開後 `AVAssetReader` 就能直接讀 VP9 的 .mp4（已在 M2 Pro、macOS 27 上確認）。
-- 讀不了時（例如 M1／M2 上的 AV1），用 `webCodecName` 認出格式，顯示白話的錯誤訊息和處理方法。
+- **AV1**：M3 以後的 Mac 有 AV1 硬體解碼，直接用 Apple 的。M1／M2 沒有，macOS 也沒有提供 AV1 軟體解碼給 App 用，所以改用內建的 dav1d（`AV1.swift`）：
+  1. `AVAssetReaderTrackOutput(outputSettings: nil)`：不解碼，只從 .mp4／.mov 讀出原本的 AV1 資料。
+  2. 先把 MP4 `av1C` 設定裡的序列標頭送進 dav1d，再一個 sample 一個 sample 送。
+  3. 解好的畫面由 `fb_av1.c` 複製成 NV12（8-bit）或 P010（10-bit，數值放在 16-bit 的高 10 位）。
+  4. 依 AV1 序列標頭的色彩代號標上 Apple 的色彩標記（BT.709／BT.2020、PQ／HLG…）。
+  - 10-bit AV1 會維持 10-bit 輸出，判斷依據是 `av1C` 的 high_bitdepth。
+- 讀不了時（例如 VP8，或這次安裝沒有內建 dav1d 的 AV1），用 `webCodecName`／`AV1Support.notBuiltInMessage` 顯示白話的錯誤訊息和處理方法。
 
 **色彩與 HDR**
 
@@ -399,10 +437,13 @@ flowchart TD
     B -- "是" --> C["scripts/build.sh"]
     C --> C1{"有 Swift 編譯器？"}
     C1 -- "否" --> X2["跳出「命令列開發者工具」安裝視窗<br/>裝好後再雙擊一次"]
-    C1 -- "是" --> C2["swiftc 編譯命令列版<br/>build/frame-booster"]
+    C1 -- "是" --> CD["scripts/build_dav1d.sh<br/>編譯內建的 AV1 解碼器 dav1d<br/>（加速版 → 失敗改一般 C 版本；編過就沿用）"]
+    CD --> CDQ{"dav1d 和 AV1 程式<br/>編譯成功？"}
+    CDQ -- "是（含 AV1）" --> C2["swiftc 編譯命令列版<br/>build/frame-booster"]
+    CDQ -- "否" --> C2N["改編不含 AV1 的版本<br/>（安裝照常繼續）"] --> C2
     C2 --> C3["swiftc 編譯視窗版<br/>（在系統暫存資料夾組裝）"]
     C3 --> C4["iconutil 產生圖示<br/>清掉擴充屬性、codesign 本機簽章<br/>再搬回 build/FrameBooster.app"]
-    C4 --> D["scripts/selftest.sh<br/>測試影片轉成 60、120、144 FPS<br/>以及 120 FPS 快速，印出各花幾秒<br/>（再試轉 VP9 影片，只報告結果）"]
+    C4 --> D["scripts/selftest.sh<br/>測試影片轉成 60、120、144 FPS<br/>以及 120 FPS 快速，印出各花幾秒<br/>（再試轉 VP9、AV1 影片，只報告結果）"]
     D --> D1{"畫面數、幀率、聲音、<br/>播放標記都正確？"}
     D1 -- "否" --> X3["不安裝，<br/>保留 build/install_log.txt"]
     D1 -- "是" --> E["複製到「應用程式」並打開"]
@@ -416,13 +457,18 @@ flowchart TD
 |---|---|
 | `Sources/Converter.swift` | 核心。`FrameRateConverter` 負責整個轉檔流程；`FrameGenerator` 決定每一格放什麼畫面；`VideoInfo` 讀影片資訊；`VideoBasics` 算預估大小；`ConvertError` 區分「錯誤」和「略過」 |
 | `Sources/Motion.swift` | 「動作太大時不補幀」：`MotionSkipLevel`（三段門檻）、`MotionAnalyzer`（光流→動作分數）、`MotionReport`（分析報告、CSV）、`SkipMarker`（標記版的紅色小方塊） |
+| `Sources/AV1.swift` | 讀畫面：`DecodedFrameSource`（共同介面）、`SystemFrameSource`（Apple 解碼）、`Dav1dFrameSource`（內建 dav1d）、`AV1Support`（判斷要用哪一個、`av1C` 設定、說明文字） |
+| `Sources/CAV1/fb_av1.c`／`.h`／`module.modulemap` | C 語言轉接頭：包裝 dav1d 的送資料、取畫面，以及轉成 NV12／P010；讓 Swift 可以 `import CAV1` |
+| `third_party/dav1d/` | dav1d 1.5.5 原始碼（只保留 Apple 晶片需要的部分，程式碼未修改；BSD 授權）。來源與更新方法見裡面的 `FRAMEBOOSTER.md` |
+| `THIRD_PARTY_NOTICES.md` | 第三方元件（dav1d）的授權聲明 |
 | `Sources/App/App.swift` | 視窗版（SwiftUI）：拖放、勾選（Shift 連選、全選）、排隊、目標幀率下拉選單、輸出位置、進階設定、進度條、預估剩餘時間與大小 |
 | `Sources/App/FPSPresets.swift` | 目標幀率選項（60／120／144／240）與各自適合的裝置清單（選單文字、滑鼠停留說明） |
-| `Sources/CLI/main.swift` | 命令列版：讀參數、顯示進度、`--info`、`--analyze`（動作分析報告） |
+| `Sources/CLI/main.swift` | 命令列版：讀參數、顯示進度、`--info`、`--analyze`（動作分析報告）、`--version`（AV1 支援狀態） |
 | `Resources/Info.plist` | App 的名稱、版本、最低系統版本（15.4）、圖示、可以接受拖放影片 |
 | `assets/AppIcon.iconset` | 圖示原始圖片，編譯時用 `iconutil` 組成 `.icns` |
-| `scripts/build.sh` | 用 `swiftc` 編譯兩個程式到 `build/`，並做本機簽章（ad-hoc）；App 先在系統暫存資料夾組裝、簽章再搬回來 |
-| `scripts/selftest.sh` | 轉換 `test/sample_30fps.mp4` 成 60、120、144 FPS（以及 120 FPS 快速），檢查畫面數、幀率、聲音、「正常速度播放」標記，最後印出各花幾秒；再試轉 `test/sample_vp9.mp4`，並試用「動作太大時不補幀」、標記版、分析報告，只報告結果（不影響安裝） |
+| `scripts/build.sh` | 先呼叫 `build_dav1d.sh`、編譯 C 轉接頭；再用 `swiftc` 編譯兩個程式到 `build/`（AV1 部分失敗時自動改編不含 AV1 的版本），並做本機簽章（ad-hoc）；App 先在系統暫存資料夾組裝、簽章再搬回來 |
+| `scripts/build_dav1d.sh` | 不用 meson／ninja，直接用 clang 照 dav1d 官方檔案清單編譯成 `build/dav1d/libdav1d.a`：先做和 meson 一樣的編譯器功能檢查、產生 `config.h`，先試 Apple 晶片加速版，失敗改一般 C 版本；版本沒變就沿用 |
+| `scripts/selftest.sh` | 轉換 `test/sample_30fps.mp4` 成 60、120、144 FPS（以及 120 FPS 快速），檢查畫面數、幀率、聲音、「正常速度播放」標記，最後印出各花幾秒；再試轉 `test/sample_vp9.mp4`、`test/sample_av1.mp4`，並試用「動作太大時不補幀」、標記版、分析報告，只報告結果（不影響安裝） |
 | `docs/MOTION_TUNING.md` | 「動作太大時不補幀」使用與調整指南、門檻修改紀錄 |
 | `scripts/docs/make_mockups.py` | 產生 README 的示意圖（`docs/images/`） |
 | `scripts/docs/make_icon.py` | 產生 App 圖示原始圖片（符合 macOS 26 的圓角方形規格） |
@@ -462,6 +508,12 @@ flowchart TD
 | 用光流量動作，而不是單純比較兩張畫面差多少 | 單純比較會把「整個畫面平移」也當成動作大，但 AI 很擅長處理平移；光流可以扣掉整體移動，只看「某個東西自己動得多猛」，比較接近波紋出現的情況 |
 | 跳過的地方重複前一張原始畫面，不做淡入淡出 | 兩張疊在一起淡入淡出會產生另一種重影；重複原圖最乾淨，只是那一瞬間比較不順 |
 | App 只有三段、門檻數字由命令列調整 | 主畫面保持簡單；調整門檻是偶爾才做的事，用命令列的分析報告和標記版影片，配合 `MOTION_TUNING.md` 的步驟。調整時使用者只需要提供數字和時間點，影片不用離開使用者的電腦 |
+| AV1 用內建的 dav1d，原始碼直接放進專案 | 擁有者想直接支援 AV1（網站下載的影片常見），而 M1／M2 沒有 AV1 硬體、macOS 也沒有軟體解碼。dav1d 是業界標準的 AV1 解碼器（Safari、Firefox、VLC 都用），BSD 授權可以和 MIT 專案一起散布。原始碼放進專案，安裝時不用連網，也不怕對方網站變動 |
+| 不用 meson／ninja 編譯 dav1d | 擁有者的 Mac 只有命令列開發者工具。`build_dav1d.sh` 照 meson 的檢查方式自己產生 `config.h`，再用 clang 逐檔編譯；已在開發環境確認編出來的解碼器輸出和 FFmpeg 逐 byte 相同 |
+| dav1d 失敗不擋安裝 | 擁有者的選擇：AV1 是額外功能，不應該讓整個 App 裝不起來。`build.sh` 會自動改編不含 AV1 的版本，安裝紀錄寫明原因 |
+| C 轉接頭（`fb_av1.c`）而不是在 Swift 直接呼叫 dav1d | dav1d 的結構很多是 C 的陣列、聯合體，在 Swift 裡寫容易出錯；包成幾個簡單函式後，解碼和格式轉換可以在開發環境（沒有 Swift 的 Linux）先用 C 測試 |
+| 有 AV1 硬體就用 Apple 的 | M3 以後的硬體解碼比 CPU 快、省電；dav1d 只在沒有硬體時使用 |
+| 這次只支援 .mp4／.mov 裡的 AV1 | 讀檔案用 Apple 的 AVAssetReader；.webm／.mkv 是 macOS 本身不支援的外包裝，要另外寫讀檔程式，之後有需要再做 |
 | 不做剪接點偵測（目前） | 120 FPS 下剪接點的殘影只有約 1/40 秒；之後若有需要再加 |
 
 ---
@@ -474,6 +526,7 @@ flowchart TD
 | 2 | `Sources/CLI/main.swift` | 讀命令列參數、`async`／`await`、錯誤處理（`do`／`catch`） |
 | 3 | `Converter.swift` 的 `FrameGenerator` | 時間格線的算法、`CMTime`、怎麼呼叫 Apple 的 AI |
 | 3.5 | `Motion.swift` | 光流（動作追蹤）、讀 `CVPixelBuffer` 裡的數字、統計（中位數、百分位）、寫 CSV |
+| 3.7 | `AV1.swift`、`CAV1/fb_av1.c` | 用 protocol 讓兩種解碼方式共用一個介面、Swift 呼叫 C、YUV 畫面格式（4:2:0、NV12／P010） |
 | 4 | `Converter.swift` 的 `run()` | `AVAssetReader`／`AVAssetWriter` 讀寫影片、色彩與 HDR、影像和聲音同時寫入 |
 | 5 | `Sources/App/App.swift` | SwiftUI 畫面、`ObservableObject` 狀態管理、拖放、`@MainActor` |
 | 6 | `scripts/build.sh`、`selftest.sh`、`安裝.command` | 不用 Xcode 怎麼編譯、自動化測試、安裝腳本 |
@@ -490,6 +543,7 @@ flowchart TD
 - 聲音是否同步
 - 直拍影片方向是否正確
 - 「動作太大時不補幀」：已在 M2 Pro 上確認可以編譯、執行，跳過補幀正常；4 秒 1080p 測試影片轉 120 FPS 從 6.5 秒變 11.3 秒。還沒確認的：Apple 光流的單位是否如預期（測試影片的分數都在 1 以下，要用真的影片看分數是否合理）、三段門檻是否合適、標記版的紅色小方塊（第一版沒有畫上，已改寫）
+- AV1（內建 dav1d）：dav1d 和 Swift 部分能不能在 Mac 上編譯（開發環境已確認：C 版本能編、Apple 晶片的組合語言能組譯、解碼結果和 FFmpeg 逐 byte 相同）；Apple 的 AVAssetReader 能不能讀出 AV1 原始資料；轉檔速度，尤其 4K／8K
 - 預估大小和實際檔案差多少（目前只量過一支 720p 影片，多約 2%）
 - 下拉選單的滑鼠停留說明（每個選項各自的說明能不能顯示）
 - 拖放、Dock 圖示拖放、「在 Finder 中顯示」

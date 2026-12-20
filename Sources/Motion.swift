@@ -290,17 +290,14 @@ struct MotionReport {
         FrameRateConverter.enableExtraDecoders()
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ConvertError("檔案裡沒有影片軌。") }
-        let (size, fps) = try await track.load(.naturalSize, .nominalFrameRate)
+        let (size, fps, formatDescs) = try await track.load(.naturalSize, .nominalFrameRate, .formatDescriptions)
         let duration = try await asset.load(.duration).seconds
         let analyzer = try MotionAnalyzer(sourceWidth: Int(size.width.rounded()), sourceHeight: Int(size.height.rounded()))
 
         let reader = try AVAssetReader(asset: asset)
-        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
-        ])
-        guard reader.canAdd(out) else { throw ConvertError("無法解碼這支影片。") }
-        reader.add(out)
+        // 一般影片由 Apple 解碼；AV1 影片在沒有 AV1 硬體的 Mac 上改用內建的 dav1d（見 AV1.swift）
+        let source = try AV1Support.makeSource(reader: reader, track: track, formatDescription: formatDescs.first,
+                                               pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
         guard reader.startReading() else {
             throw ConvertError("無法開始讀取影片：\(reader.error?.localizedDescription ?? "未知錯誤")")
         }
@@ -311,10 +308,8 @@ struct MotionReport {
         var segmentMax: [Int: Double] = [:]
         var prev: (buf: CVPixelBuffer, pts: CMTime)?
         var first: CMTime?
-        while let sb = out.copyNextSampleBuffer() {
-            guard let image = CMSampleBufferGetImageBuffer(sb) else { continue }
-            let pts = CMSampleBufferGetPresentationTimeStamp(sb)
-            guard pts.isValid else { continue }
+        while let next = try source.nextFrame() {
+            let (image, pts) = next
             if first == nil { first = pts }
             if let a = prev {
                 let gap = (pts - a.pts).seconds
